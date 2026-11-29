@@ -1,0 +1,15 @@
+# Shared environment for projects 01-03 (python 3.13 via pyenv)
+numpy>=2.0
+scipy>=1.13
+pandas>=2.2
+scikit-learn>=1.5
+networkx>=3.3
+matplotlib>=3.8
+
+# Project 03 (MLP on MPS)
+torch>=2.5
+
+# Jupyter
+jupyterlab>=4.0
+ipykernel>=6.0
+nbconvert>=7.0
