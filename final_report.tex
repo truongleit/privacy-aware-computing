@@ -1,0 +1,372 @@
+\documentclass[11pt,letterpaper]{article}
+
+\usepackage[margin=1in]{geometry}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{parskip}
+\usepackage{titlesec}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage{graphicx}
+\usepackage{float}
+\usepackage{caption}
+\usepackage{microtype}
+\usepackage{hyperref}
+
+\definecolor{titleblue}{RGB}{31,56,100}
+\definecolor{secblue}{RGB}{46,95,163}
+\definecolor{bonus}{RGB}{176,96,0}
+
+\titleformat{\section}{\large\bfseries\color{titleblue}}{{\thesection.}}{0.5em}{}
+\titleformat{\subsection}{\normalsize\bfseries\color{secblue}}{{\thesubsection}}{0.5em}{}
+\titlespacing{\section}{0pt}{16pt}{6pt}
+\titlespacing{\subsection}{0pt}{10pt}{4pt}
+
+\hypersetup{colorlinks=true, linkcolor=secblue, urlcolor=secblue}
+
+\setlist[itemize]{noitemsep, topsep=4pt, leftmargin=1.5em}
+\captionsetup{font=small, labelfont=bf}
+\graphicspath{{figs/}}
+
+\newcommand{\bonustag}{\textcolor{bonus}{\textsf{[BONUS]}}}
+
+\begin{document}
+
+% ── Title block ──────────────────────────────────────────────────────────────
+\begin{center}
+  {\LARGE\bfseries\color{titleblue} Privacy Attacks on Graphs, Models and Gradients}\\[6pt]
+  {\large\color{gray} CSC 8228 Final Project Report: Projects 1--4}\\[4pt]
+  {\small\color{gray} \today}\\[8pt]
+  {\small\textbf{Name:} Truong Le} \quad
+  {\small\textbf{Panther ID:} 002930783}
+\end{center}
+\noindent\rule{\linewidth}{0.8pt}
+\vspace{6pt}
+
+\noindent\textbf{Scope.} This report covers four projects: (1) seed-based graph de-anonymization, (2) seed-free graph de-anonymization, (3) membership inference with an early-stopping defense, and (4) image reconstruction from ten differentially private parameter updates. \textbf{Project 4 is submitted for bonus points} and is marked \bonustag{} throughout. Every algorithm, metric and attack was implemented from scratch (NumPy/SciPy/PyTorch). Each project uses the same protocol: tune on Train/Validation (or shadow) data only, write the frozen settings to \texttt{config.json}, and only then predict on the hidden Test data.
+
+% ── 1. Project 1 ─────────────────────────────────────────────────────────────
+\section{Project 1: Seed-Based Graph De-Anonymization}
+
+\subsection{Problem Statement}
+Given an anonymized graph $A$ and an auxiliary graph $B$ on the same node set, plus a few known correspondences (\emph{seeds}), recover the bijection $f: V(A)\to V(B)$. Seeds are fixed. The task compares random and highest-degree seed selection at 1\%, 5\% and 10\% of the nodes, with 5\% as the primary setting, and reports recall on the unseeded nodes.
+
+\subsection{Experimental Setup}
+\begin{center}
+  \begin{tabular}{lc}
+    \toprule
+    \textbf{Property} & \textbf{Value} \\
+    \midrule
+    Instances (Train / Val / Test)  & 27 / 9 / 18 \\
+    Graph families                  & Erd\H{o}s--R\'enyi, stochastic block, pref.\ attachment \\
+    Sizes                           & $n \in \{300, 600, 1000\}$ \\
+    Seed strategies $\times$ levels & \{random, degree\} $\times$ \{1\%, 5\%, 10\%\} \\
+    Metrics                         & P / R / F1 / coverage / unseeded recall (instance mean) \\
+    \bottomrule
+  \end{tabular}
+\end{center}
+
+\subsection{Method: Seeded Graph Matching (SGM)}
+SGM maximizes edge agreement over permutation matrices that contain the seed pairs:
+\[
+  \max_{P}\; f(P) = \operatorname{tr}\!\left(A P B P^{\top}\right), \qquad P_{ij}=1 \text{ for every seed } (i,j).
+\]
+The unseeded block is relaxed to doubly-stochastic matrices and optimized with Frank--Wolfe: the gradient is $APB$ (two sparse--dense products), the descent direction comes from one linear assignment (\texttt{linear\_sum\_assignment}), and the step uses an exact line search, since the objective is quadratic along the segment. Iteration stops when the Frank--Wolfe gap drops below 1. A final assignment projects the result back to a permutation. A match's confidence is its number of agreeing neighbor pairs under the final mapping.
+
+\textbf{Tuning.} Grid over the initialization (barycenter, seed-vote permutation, 50/50 mix) $\times$ maximum iterations $\{10, 30\}$, scored on Train by mean unseeded F1 at 1\% and 5\% seeds. \textbf{Frozen:} \texttt{init=bary}, \texttt{max\_iter=30}; Test predictions use 5\% random seeds.
+
+\subsection{Results}
+\begin{center}
+  \begin{tabular}{lcccccc}
+    \toprule
+    \textbf{Seeds} & \textbf{Prec.} & \textbf{Recall} & \textbf{F1} & \textbf{Unseeded rec.} & \textbf{Iter.} & \textbf{Time (s)} \\
+    \midrule
+    random 1\%  & 1.000 & 1.000 & 1.000 & 1.000 & 7.3 & 0.39 \\
+    random 5\%  & 1.000 & 1.000 & 1.000 & 1.000 & 3.7 & 0.18 \\
+    random 10\% & 1.000 & 1.000 & 1.000 & 1.000 & 3.3 & 0.13 \\
+    degree 1\%  & 1.000 & 1.000 & 1.000 & 1.000 & 6.1 & 0.30 \\
+    degree 5\%  & 1.000 & 1.000 & 1.000 & 1.000 & 3.3 & 0.14 \\
+    degree 10\% & 1.000 & 1.000 & 1.000 & 1.000 & 3.0 & 0.12 \\
+    \bottomrule
+  \end{tabular}\\[3pt]
+  {\small Validation results (9 instances, mean). Unseeded recall is also 1.000 on all 216 Train+Val runs.}
+\end{center}
+
+\textbf{Comparison with alternative methods} (Train+Val, mean unseeded recall; random / degree seeds):
+\begin{center}
+  \begin{tabular}{lcccc}
+    \toprule
+    \textbf{Seeds} & \textbf{SGM (main)} & \textbf{Greedy percolation} & \textbf{Iterative global} & \textbf{One-shot seed-sim} \\
+    \midrule
+    1\%  & 1.000 / 1.000 & 0.913 / 0.979 & 0.848 / 0.916 & 0.044 / 0.073 \\
+    5\%  & 1.000 / 1.000 & 1.000 / 1.000 & 0.999 / 1.000 & 0.365 / 0.566 \\
+    10\% & 1.000 / 1.000 & 1.000 / 1.000 & 1.000 / 1.000 & 0.681 / 0.879 \\
+    \bottomrule
+  \end{tabular}
+\end{center}
+Trivial baselines at 5\% random seeds: degree ranking 0.018, seeds only 0.000.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=\linewidth]{p1_comparison.png}
+  \caption{Project 1. Left: unseeded recall vs.\ seed fraction. Middle: per-run SGM vs.\ greedy percolation at 1\% seeds (points above the diagonal favor SGM). Right: runtime vs.\ graph size.}
+\end{figure}
+
+\subsection{Analysis}
+\begin{itemize}
+  \item \textbf{Seeds only break symmetries.} SGM is insensitive to seed level and strategy; fewer seeds only cost more iterations ($\sim$7 at 1\% vs.\ $\sim$3 at 5--10\%). The edge structure itself carries the mapping.
+  \item \textbf{Optimizer reaches the true optimum.} On every Val instance the edge agreement of SGM's mapping equals that of the true mapping, so the optimum is found and the optimum is the truth.
+  \item \textbf{Percolation fails to ignite at 1\%.} Greedy percolation ties SGM at 5\%+, but SGM is better on 39\% of the 1\%-seed runs and never worse. The hardest case for vote-based methods is preferential attachment with 1\% random seeds (0.84).
+  \item \textbf{Family and difficulty} make no difference for SGM (all 1.000). \textbf{Runtime} at $n=1000$ is 0.54\,s.
+  \item \textbf{Confidence.} Keeping matches with agreement score $\ge 8$ retains 80\% of nodes at precision 1.000; since all matches are already correct, no rejection threshold is used.
+\end{itemize}
+
+\subsection{Limitations}
+\begin{itemize}
+  \item Train/Val are at ceiling, so they cannot separate SGM from a perfect method; sparser or noisier graphs and $<1\%$ seeds were not tested.
+  \item The objective is non-convex; the global optimum was found on all 54 graph pairs here but is not guaranteed in general.
+  \item Dense $O(n^2)$ memory and a cubic assignment per iteration limit scale to $n \approx 1000$--$2000$.
+  \item \textbf{Privacy implication:} a handful of known correspondences plus the graph structure suffice to de-anonymize these graphs completely.
+\end{itemize}
+
+% ── 2. Project 2 ─────────────────────────────────────────────────────────────
+\section{Project 2: Seed-Free Graph De-Anonymization}
+
+\subsection{Problem Statement}
+Same goal as Project 1, but \emph{no} seed correspondences are available: the mapping must be recovered from graph structure alone.
+
+\subsection{Experimental Setup}
+The data have the same 27/9/18 split, families and sizes as Project 1. $A$ is unmodified, while $B$ has 0.05\% / 0.3\% / 0.55\% of its edges deleted and replaced (easy / medium / hard). Because good methods are already at ceiling on the supplied splits, I added a \textbf{robustness stress test}: extra random edge replacement on $B$ (2--30\%) with the ground truth unchanged, built deterministically from the same Train/Val graphs. Metrics are precision, recall, F1 and coverage, averaged over instances.
+
+\subsection{Method: Frank--Wolfe QAP (FAQ) with a Fingerprint Start}
+FAQ uses the same objective and Frank--Wolfe solver as SGM, without seed constraints. Without seeds, the starting point carries the information:
+\[
+  P_0 = (1-\lambda)\,\tfrac{1}{n}J + \lambda\,\Pi_{\text{fp}},
+\]
+where $\Pi_{\text{fp}}$ is the Hungarian matching of \emph{structural fingerprints}: degree, triangle count, sorted neighbor degrees and sorted neighbor triangle counts, compared with a block-wise $L_1$ distance in which each block is rescaled by its mean magnitude. A pair's confidence is its number of consistent matched neighbors; pairs below a threshold $\tau$ may be rejected.
+
+\textbf{Tuning.} Grid over $\lambda \in \{0, 0.5, 0.9\}$ $\times$ iterations $\{15, 30\}$, then $\tau \in \{0,1,2,3,5\}$, scored on Train by mean F1 at extra noise $\{0, 5\%, 10\%\}$, with ties broken by runtime. \textbf{Frozen:} $\lambda = 0.5$, 15 iterations, $\tau=0$ (no rejection).
+
+\subsection{Results}
+On the real data, precision, recall, F1 and coverage are 1.000 on all Train and Val instances, for every family and difficulty. Under the stress test (Validation F1):
+\begin{center}
+  \begin{tabular}{lccccccc}
+    \toprule
+    \textbf{Method} & \textbf{0} & \textbf{5\%} & \textbf{10\%} & \textbf{15\%} & \textbf{20\%} & \textbf{30\%} & \textbf{Time $n{=}1000$} \\
+    \midrule
+    \textbf{FAQ (main)}            & 1.000 & 1.000 & 0.891 & 0.464 & 0.343 & 0.139 & 0.24\,s \\
+    Bootstrap percolation          & 1.000 & 0.994 & 0.728 & 0.014 & 0.015 & 0.001 & 1.47\,s \\
+    FAQ-seeded percolation (abl.)  & 1.000 & 1.000 & 0.891 & 0.521 & 0.335 & 0.222 & 0.40\,s \\
+    IsoRank                        & 0.927 & 0.364 & 0.183 & 0.088 & 0.041 & 0.017 & 1.74\,s \\
+    Fingerprint + Hungarian        & 0.923 & 0.342 & 0.188 & 0.106 & 0.064 & 0.026 & 0.10\,s \\
+    \bottomrule
+  \end{tabular}
+\end{center}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=\linewidth]{p2_robustness.png}
+  \caption{Project 2. Left: FAQ F1 vs.\ extra noise on $B$ (Train and Val agree). Middle: by graph family. Right: runtime vs.\ size.}
+\end{figure}
+
+\subsection{Analysis}
+\begin{itemize}
+  \item \textbf{The start point is essential.} A uniform start ($\lambda=0$) fails without seeds (Train F1 0.82 on real data, 0.34 at 5\% noise); any fingerprint blend reaches 1.000. More iterations and rejection did not help.
+  \item \textbf{Graph family drives robustness.} Preferential attachment stays at 1.000 up to 20\% noise (distinctive hubs). Stochastic-block graphs drop after 10\%, and Erd\H{o}s--R\'enyi graphs are hardest (0.68 at 10\%) because nothing beyond degree statistics breaks their symmetries.
+  \item \textbf{Global beats local.} Bootstrap percolation collapses beyond 5\% noise because wrong fingerprint seeds poison it; FAQ is better on 92\% of runs at 10\% noise and $\sim$6$\times$ faster. Local-feature methods (IsoRank, fingerprints) are already below 0.83 F1 on the real hard instances.
+  \item \textbf{Confidence.} Pairs with more than 32 consistent votes are always correct, but below that accuracy does not rise steadily with votes, so a vote threshold is only a coarse rejection rule.
+  \item \textbf{Test.} 18 prediction files pass all format checks with coverage 1.0, $\le$0.2\,s per instance; label-free, matched pairs preserve $\ge$99.4\% of $A$'s edge neighborhoods.
+\end{itemize}
+
+\subsection{Limitations}
+\begin{itemize}
+  \item The supplied splits are saturated, so tuning and the method ranking rely on my synthetic noise model (uniform edge replacement), which is an assumption.
+  \item Without seeds FAQ depends on the fingerprint start and settles in wrong optima under heavy noise.
+  \item Assumes identical node sets and edge-only perturbation; dense matrices limit $n$ to about 1000--2000.
+\end{itemize}
+
+% ── 3. Project 3 ─────────────────────────────────────────────────────────────
+\section{Project 3: Membership Inference and Early Stopping}
+
+\subsection{Problem Statement}
+Decide whether a record was in a target model's training set, using only the model's predicted class probabilities and the record's known task label. Then evaluate early stopping as a defense.
+
+\subsection{Experimental Setup}
+\begin{itemize}
+  \item \textbf{Data:} scikit-learn Digits (1797 records, 64 pixels, 10 classes); deduplication removed 0 rows.
+  \item \textbf{Disjoint stratified pools per seed:} target train / val / test = 100 / 100 / 100, and a shadow pool of 1200 (900 for three attack-training shadows, 300 for one independent calibration shadow). Each shadow mirrors the target: 100 members, 100 validation, 100 nonmembers.
+  \item \textbf{Model:} MLP 64$\to$64$\to$32$\to$10 (ReLU), Adam (lr $10^{-3}$), batch 32. The scaler is fit only on each model's own training rows. Two regimes: \textbf{fixed} (600 epochs) and \textbf{early} (validation-loss early stopping, patience 10, best weights restored).
+  \item \textbf{Attack Test:} 100 target-train members vs.\ 100 target-test nonmembers. Seeds 42, 43, 44 are all reported.
+  \item \textbf{Metrics:} ROC-AUC, TPR at FPR $\le$ 5\%, target train/test accuracy.
+\end{itemize}
+
+\subsection{Method}
+\begin{itemize}
+  \item \textbf{Loss attack:} score $= -\mathrm{CE}(\text{true label})$; lower loss means more likely member.
+  \item \textbf{Shadow logistic attack:} standardized logistic regression trained on 600 shadow records, using the features true-label probability, loss, entropy, max confidence and correctness, optionally with the one-hot task label.
+  \item \textbf{Selection and freeze:} $C \in \{0.01, 0.1, 1, 10\}$ and the feature set are chosen by AUC on the calibration shadow. Thresholds are set at the calibration-ROC point with the highest TPR at FPR $\le$ 5\%. Everything is written to \texttt{config.json} before any target model exists, and an assert guards the order. The logistic attack chose \texttt{base+label}, $C=10$ in 5 of 6 cases.
+\end{itemize}
+
+\subsection{Results}
+\begin{center}
+  \begin{tabular}{lcccc}
+    \toprule
+    \textbf{Regime} & \textbf{Epochs} & \textbf{Train acc.} & \textbf{Test acc.} & \textbf{Gap} \\
+    \midrule
+    Fixed 600      & 600       & $1.000 \pm 0.000$ & $0.880 \pm 0.050$ & $0.120 \pm 0.050$ \\
+    Early stopping & $83 \pm 9$ & $1.000 \pm 0.000$ & $0.870 \pm 0.060$ & $0.130 \pm 0.060$ \\
+    \bottomrule
+  \end{tabular}\\[3pt]
+  {\small Target task utility (mean $\pm$ std over seeds 42/43/44).}
+\end{center}
+
+\begin{center}
+  \small\setlength{\tabcolsep}{4pt}
+  \begin{tabular}{llccccc}
+    \toprule
+    \textbf{Regime} & \textbf{Attack} & \textbf{AUC} & \textbf{ROC TPR@5\%} & \textbf{Frozen TPR} & \textbf{Frozen FPR} & \textbf{Calib.\ AUC} \\
+    \midrule
+    Fixed & loss     & $0.753 \pm 0.016$ & $0.070 \pm 0.010$ & $0.083$ & $0.053$ & $0.722$ \\
+    Fixed & logistic & $\mathbf{0.782 \pm 0.021}$ & $0.123 \pm 0.045$ & $0.170$ & $0.070$ & $0.779$ \\
+    Early & loss     & $0.719 \pm 0.005$ & $0.113 \pm 0.025$ & $0.160$ & $0.090$ & $0.696$ \\
+    Early & logistic & $0.725 \pm 0.025$ & $0.103 \pm 0.060$ & $0.193$ & $0.107$ & $0.731$ \\
+    \bottomrule
+  \end{tabular}\\[3pt]
+  {\small Attack Test (mean over seeds). ``ROC TPR@5\%'' uses an oracle threshold read off the test ROC; ``Frozen'' columns use the calibration threshold.}
+\end{center}
+
+Per-seed AUC drop from early stopping (fixed $-$ early) is positive in all 6 cases: loss 0.031 / 0.047 / 0.025, logistic 0.047 / 0.036 / 0.089. The 95\% bootstrap intervals for TPR@5\% are wide (typically 0.02--0.22).
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.42\linewidth]{p3_roc.png}\\[4pt]
+  \includegraphics[width=0.8\linewidth]{p3_loss_hist.png}
+  \caption{Project 3. Top: ROC curves of both attacks under both regimes (linear and log--log). Bottom: member vs.\ nonmember loss distributions.}
+\end{figure}
+
+\subsection{Analysis}
+\begin{itemize}
+  \item \textbf{The attack works on average but is weak where it matters.} AUC is 0.72--0.78, clearly above chance, and the signal is the generalization gap: every model reaches 100\% train accuracy, and the $\sim$12\% of misclassified nonmembers have losses of 0.1--10 while members sit below $\sim10^{-3}$. At low FPR, however, TPR@5\% is only 0.07--0.12 vs.\ a 0.05 baseline, because most nonmembers are easy digits that also get near-zero loss. The attack is good at saying ``not a member'' and poor at confidently saying ``member''.
+  \item \textbf{The shadow logistic attack beats the loss threshold} (0.782 vs.\ 0.753 AUC, fixed, higher on every seed). Almost all the gain comes from the task label: the classifier learns per-class loss offsets.
+  \item \textbf{Shadows transfer well:} calibration AUC closely tracks target AUC, as expected when shadows match the target's size, architecture, regime and data distribution.
+  \item \textbf{Early stopping: modest AUC reduction at no utility cost.} It trains 73--90 epochs instead of 600, test accuracy is unchanged, and AUC drops by 0.03--0.09. Member losses move from $\sim10^{-4}$ to $\sim10^{-2}$, closer to nonmembers. However, train accuracy is still 1.00 at the stop epoch (100 records are fitted in $\sim$40 epochs), the gap is unchanged, and low-FPR leakage is not reduced. It improves the average-case metric, not the worst case.
+  \item \textbf{Low-FPR uncertainty.} With 100 nonmembers one false positive is 1\% FPR, so the frozen 5\%-FPR thresholds realize 1--19\% FPR on the target. TPR@5\% differences between regimes are not significant at this sample size; the AUC differences are consistent across seeds.
+\end{itemize}
+
+\subsection{Limitations}
+\begin{itemize}
+  \item Only 100 members / 100 nonmembers per seed and 3 seeds; more seeds or retrained targets would tighten low-FPR estimates.
+  \item The best $C$ sits at the edge of the grid (10).
+  \item Stronger defenses (L2, dropout, label smoothing, DP-SGD) and per-example attacks (LiRA-style) were not evaluated.
+\end{itemize}
+
+% ── 4. Project 4 (BONUS) ─────────────────────────────────────────────────────
+\section{Project 4 \bonustag: Image Reconstruction from Ten DP Parameter Updates}
+
+\noindent\fcolorbox{bonus}{bonus!8}{\parbox{\dimexpr\linewidth-2\fboxsep-2\fboxrule}{\small\textbf{Bonus project.} This project is submitted for bonus credit, in addition to Projects 1--3.}}
+
+\subsection{Problem Statement and Threat Model}
+A public softmax classifier $\theta_0 = (W\in\mathbb{R}^{10\times 64}, b\in\mathbb{R}^{10})$ is trained for 10 SGD steps (lr 0.1) on one private batch of $B\in\{1,2,4\}$ Digits images, with per-example clipping (norm $C$) and Gaussian noise. The attacker knows the labels, lr, $C$, $\sigma$ and all 11 states $\theta_0,\dots,\theta_{10}$, and tries to reconstruct the private images. The privacy budget $\varepsilon_{\text{total}}$ covers all ten updates.
+
+\subsection{Experimental Setup}
+\begin{itemize}
+  \item \textbf{Public data:} 800 prior images (class-conditional pixel means/variances) and 200 calibration images (utility only).
+  \item \textbf{Validation:} 5 scenarios (non-private, clip-only, $\varepsilon = 16/4/1$) $\times$ $B\in\{1,2,4\}$, with 20/10/5 trials and public originals.
+  \item \textbf{Test:} $\varepsilon=4$ only, seeds 42/43/44, with 100/50/25 trials for $B=1/2/4$ (originals hidden).
+  \item \textbf{Metrics:} per-image MSE after label-constrained Hungarian alignment, PSNR $=10\log_{10}(1/\mathrm{MSE})$ (capped at 120\,dB), share of images beating the public-mean template, and model utility on the calibration set.
+\end{itemize}
+
+\subsection{Method}
+\textbf{Observed gradients.} Since $\theta_{t+1} = \theta_t - \mathrm{lr}\,(\bar g_t + n_t)$, each step gives a noisy gradient at a known state: $g_t = (\theta_t - \theta_{t+1})/\mathrm{lr}$, for $t=0,\dots,9$.
+
+\textbf{Softmax leakage.} For $(x,y)$ with $p=\mathrm{softmax}(Wx+b)$ and $e = p - \mathrm{onehot}(y)$, the gradients are $\partial\ell/\partial W = e\,x^{\top}$ and $\partial\ell/\partial b = e$. For $B=1$ every row gives $x = (\partial W)_k / \partial b_k$ exactly, even after clipping (both are scaled by the same factor); I pool all rows and steps by least squares.
+
+\textbf{Attack objective} (the observed $\theta_t$ are fixed inputs, so nothing is re-simulated):
+\[
+  J(X) = \sum_{t=0}^{9} \tfrac12\bigl\|\hat g_t(X;\theta_t) - g_t\bigr\|^2 \;+\; \text{factor}\cdot\sigma^2 \sum_{i,j} \frac{(x_{ij}-\mu_{y_i,j})^2}{2\,(v_{y_i,j}+10^{-3})}.
+\]
+\textbf{plain} uses factor $=0$; \textbf{prior} uses factor $>0$, tuned on validation (factor $=1$ is the exact Gaussian MAP); \textbf{public mean} outputs $\mu_y$ and ignores the updates. $\hat g_t$ models clipping exactly. The optimizer is L-BFGS-B over $[0,1]$ pixels (up to 2000 iterations, ftol $10^{-15}$, gtol $10^{-10}$). Initializations are the $B=1$ ratio, then the public class mean, then random restarts; the lowest objective wins.
+
+\textbf{Sanity checks.} The $\sigma$ formula $\sigma = (2C/B)\sqrt{10/(2\rho)}$ with zCDP accounting reproduces the stored per-step $\sigma$ in all 9 DP files and gives back $\varepsilon_{\text{total}}$ exactly. Residuals confirm i.i.d.\ $\mathcal N(0,\sigma^2)$ noise per step.
+
+\textbf{Tuning and freeze.} Per $B$ on the $\varepsilon=4$ validation file: factor $\in\{0.001,\dots,10\}$ $\times$ restarts $\{1,3\}$, by mean aligned MSE. Frozen: $B{=}1$: factor 10; $B{=}2$: factor 10; $B{=}4$: factor 0.3; 1 restart each.
+
+\subsection{Results}
+\begin{center}
+  \small
+  \begin{tabular}{clcccc}
+    \toprule
+    \textbf{B} & \textbf{Scenario} & \textbf{Plain} & \textbf{Prior} & \textbf{Public mean} & \textbf{Beats mean} \\
+    \midrule
+    1 & non-private / clip-only & 0 / 120 dB        & 0 / 120 dB    & 0.0447 / 13.78 & 100\% \\
+    1 & $\varepsilon=16$        & 0.307 / 5.2       & 0.0447 / 13.79 & 0.0447 / 13.78 & 60\% \\
+    1 & $\varepsilon=4$         & 0.283 / 5.6       & 0.0448 / 13.78 & 0.0447 / 13.78 & 30\% \\
+    1 & $\varepsilon=1$         & 0.267 / 5.9       & 0.0448 / 13.78 & 0.0447 / 13.78 & 45\% \\
+    \midrule
+    2 & non-private / clip-only & $\sim10^{-12}$ / 119 & same        & 0.0447 / 13.78 & 100\% \\
+    2 & $\varepsilon=4$         & 0.269 / 5.8       & 0.0447 / 13.78 & 0.0447 / 13.78 & 55\% \\
+    \midrule
+    4 & non-private / clip-only & $\sim10^{-12}$ / 116 & same        & 0.0447 / 13.78 & 100\% \\
+    4 & $\varepsilon=16$        & 0.254 / 6.0       & 0.0453 / 13.68 & 0.0447 / 13.78 & 30\% \\
+    4 & $\varepsilon=4$         & 0.288 / 5.5       & 0.0443 / 13.83 & 0.0447 / 13.78 & 65\% \\
+    4 & $\varepsilon=1$         & 0.279 / 5.6       & 0.0446 / 13.78 & 0.0447 / 13.78 & 55\% \\
+    \bottomrule
+  \end{tabular}\\[3pt]
+  {\small Validation reconstruction quality (MSE / PSNR in dB). Remaining $B=2$ DP rows follow the same pattern.}
+\end{center}
+
+\begin{center}
+  \begin{tabular}{cccccc}
+    \toprule
+    \textbf{B} & \textbf{Non-private $\theta_{10}$} & \textbf{Clip-only} & $\boldsymbol{\varepsilon=16}$ & $\boldsymbol{\varepsilon=4}$ & $\boldsymbol{\varepsilon=1}$ \\
+    \midrule
+    1 & 0.934 & 0.943 & 0.610 & 0.213 & 0.139 \\
+    2 & 0.937 & 0.951 & 0.832 & 0.353 & 0.156 \\
+    4 & 0.936 & 0.955 & 0.941 & 0.701 & 0.201 \\
+    \bottomrule
+  \end{tabular}\\[3pt]
+  {\small Model utility: calibration accuracy after 10 steps ($\theta_0$ accuracy is 0.96).}
+\end{center}
+
+\textbf{Hidden Test ($\varepsilon=4$).} The frozen prior attack's predictions are within $<10^{-5}$ ($B=1,2$) and $4.3\times10^{-4}$ ($B=4$) MSE of the public class templates, so the expected Test MSE is $\approx$ the public-mean baseline ($\approx0.045$). Each seed was attacked separately; trials and scenarios were never combined.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=\linewidth]{p4_recon_eps4.png}
+  \includegraphics[width=0.9\linewidth]{p4_utility.png}
+  \caption{Project 4 \bonustag. Top: validation reconstructions at $\varepsilon=4$ (original, plain, prior, public mean). Bottom: model utility across privacy scenarios.}
+\end{figure}
+
+\subsection{Analysis}
+\begin{itemize}
+  \item \textbf{Without noise the attack is exact for every batch size.} For $B=1$ the ratio init alone gives MSE $\sim10^{-29}$; $B=2,4$ converge to objective $\sim10^{-13}$. Ten steps $\times$ 650 observed coordinates overdetermine the $64B$ unknowns, since a softmax layer leaks its input linearly through every row of $\partial W$.
+  \item \textbf{Clipping alone gives no protection:} the clip factor is a known function of the candidate and is modeled exactly.
+  \item \textbf{DP noise removes the signal.} Each clipped example contributes a gradient of norm $\le 1/B$, while $\sigma = 0.6$--31 per coordinate per step. Plain matching fits the noise (MSE $\approx 6\times$ the template). The tuned prior attack collapses onto the public mean (within 0.0006 MSE, a coin-flip win rate of 30--65\%), so the digit-shaped outputs are class templates, not identity recovery.
+  \item \textbf{Batch size.} Larger $B$ gets a smaller $\sigma$ ($\Delta = 2/B$), but each example's share of the signal shrinks by the same $1/B$, so the per-example SNR is unchanged.
+  \item \textbf{Full trajectory vs.\ endpoints.} Treating $(\theta_0-\theta_{10})/\mathrm{lr}$ as one gradient introduces model mismatch without noise (MSE 0.0016--0.0054 vs.\ 0); under DP it is slightly less bad (noise averages by $\sqrt{10}$) but still far worse than the noise-aware prior attack.
+  \item \textbf{Privacy--utility tradeoff.} The noise that stops reconstruction also degrades the model: at $\varepsilon=1$ accuracy falls from 0.96 to near chance (0.14--0.20).
+\end{itemize}
+
+\subsection{Limitations}
+\begin{itemize}
+  \item 20 validation images per $B$, so factor choices among 0.3--10 are not statistically resolved.
+  \item One attack family failing does not prove reconstruction impossible; the formal guarantee is the $(\varepsilon,\delta)$ bound, which is weak at $\varepsilon=16$. Learned generative priors or nearest-neighbor search over public images might exploit the faint signal there.
+  \item Inferred (rather than known) labels and changing-batch training were not explored.
+\end{itemize}
+
+% ── 5. Discussion ────────────────────────────────────────────────────────────
+\section{Cross-Project Discussion}
+\begin{itemize}
+  \item \textbf{Structure is identity.} Projects 1--2 show that graph structure alone (with a few seeds, or even none) fully de-anonymizes these networks; removing names is not anonymization.
+  \item \textbf{Global objectives beat greedy propagation.} In both graph projects the Frank--Wolfe QAP solver was more robust than percolation, especially in the hard regimes (1\% seeds; $\ge$10\% noise).
+  \item \textbf{Overfitting leaks.} In Project 3 the membership signal is the generalization gap; early stopping lowers average-case AUC but not low-FPR leakage, so it is not a substitute for a formal guarantee.
+  \item \textbf{Formal DP works, at a price.} Project 4 \bonustag{} shows exact reconstruction without noise and template-level output under DP even at $\varepsilon=16$, with a steep utility cost at small $\varepsilon$.
+\end{itemize}
+
+% ── 6. Conclusion ────────────────────────────────────────────────────────────
+\section{Conclusion}
+I implemented and evaluated four privacy attacks under a strict tune-then-freeze protocol. Seeded graph matching recovered 100\% of unseeded nodes on all Train/Val runs even at 1\% seeds, and seed-free FAQ reached F1 1.000 on the real data while staying robust to 10\% extra edge noise. The shadow-trained membership attack reached AUC 0.78, and early stopping reduced it by 0.03--0.09 without hurting accuracy, though it did not reduce low-FPR leakage. For the bonus project, gradient-matching reconstruction is exact without noise but collapses to public class templates under differential privacy, illustrating both the strength of DP and its utility cost.
+
+\end{document}

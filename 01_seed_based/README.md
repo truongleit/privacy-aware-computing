@@ -1,62 +1,65 @@
-# Project 01: Seed-based Graph Matching
+# Project 01: Seed-based Graph De-anonymization
 
-**Goal:** Recover the one-to-one correspondence between anonymized graph A and auxiliary graph B.
+Recover the one-to-one node correspondence between an anonymized graph A and an auxiliary graph B, given a small set of known seed pairs.
 
-## Data
+**Main method:** Seeded Graph Matching (SGM) with Frank-Wolfe, implemented from scratch in numpy/scipy.
+**Headline result:** unseeded recall 1.000 on all 216 Train+Val runs (every family, difficulty, seed strategy and seed level, down to 1% seeds).
 
-- 27 train, 9 validation, 18 test graph pairs (independent graph instances across splits).
-- Structures: random, community, preferential-attachment.
-- Sizes: 300 / 600 / 1000 nodes.
-- Current teaching version: **v4**.
-- Train/validation have `ground_truth.csv`; test truth is hidden.
+## Task
 
-## Files
+- 27 Train / 9 Val / 18 Test graph pairs (data version v4). Families: Erdős–Rényi, stochastic block, preferential attachment. Sizes 300 / 600 / 1000 nodes.
+- Train/Val have `ground_truth.csv`; Test truth is hidden and scored by the instructor.
+- Compare **random** vs **high-degree** seed selection at **1%, 5%, 10%** (5% is the primary comparison), and report recall on unseeded nodes.
+- Metrics: precision, recall, F1, coverage, unseeded recall, averaged across instances (not pooled over nodes).
+- Tune on Train/Val only and freeze settings before Test.
 
-Located at `student/seed_based/SPLIT/INSTANCE/`:
+Full brief: [PROJECT_INSTRUCTIONS.txt](PROJECT_INSTRUCTIONS.txt). Step-by-step notebook guide: [GUIDE.md](GUIDE.md).
 
-- `nodes_a.csv`, `nodes_b.csv`
-- `edges_a.csv`, `edges_b.csv`
-- `metadata.json`
-- Supplied training/validation truth (`ground_truth.csv`)
+## Approach
 
-## Seeds
+SGM maximizes edge agreement `trace(A P B Pᵀ)` over permutations `P` that contain the seed pairs. The unseeded block is relaxed to a doubly-stochastic matrix and optimized with Frank-Wolfe (one `linear_sum_assignment` per step, exact line search), then projected back to a permutation. Each match's confidence is its number of agreeing neighbour pairs.
 
-- Use known seeds as fixed correspondences.
-- Compare **random** vs **high-degree** seed selection at **1%, 5%, 10%**.
-- Primary comparison uses **5%**.
-- Report recall on **unseeded** nodes as well.
+Frozen config ([config.json](config.json)): `init=bary`, `max_iter=30`; Test predictions use 5% random seeds.
 
-## Required Work
+Compared against greedy percolation, iterative global assignment, one-shot seed-similarity, and degree-rank / seeds-only baselines. SGM ties percolation at 5%+ seeds and beats every alternative at 1% seeds.
 
-- Implement structural features and matching.
-- Tune only on Train/Val; freeze the method before Test.
-- Analyze graph family, difficulty, matching confidence and runtime.
+| seeds (Train+Val, unseeded recall) | SGM | greedy percolation | iterative global | one-shot seed-sim |
+|---|---|---|---|---|
+| 1% random | **1.000** | 0.913 | 0.848 | 0.044 |
+| 1% degree | **1.000** | 0.979 | 0.916 | 0.073 |
+| 5% random | **1.000** | 1.000 | 0.999 | 0.365 |
 
-**Suggested open directions:** neighborhood fingerprints, iterative matching, graph embeddings, assignment objectives, rejection thresholds, robustness.
+Runtime at n = 1000: about 0.5 s per pair.
 
-## Metrics
+## Contents
 
-- Precision, recall, F1, coverage.
-- Aggregate across graph instances rather than pooling all nodes.
-- Also report unseeded recall. Submitting only known seeds is insufficient.
+| Path | What it is |
+|---|---|
+| [solution.ipynb](solution.ipynb) | All code and outputs: loading, metrics, SGM, alternatives, tuning, Test predictions |
+| [report.md](report.md) | Write-up: method, validation results, comparison, analysis, limitations |
+| [config.json](config.json) | Frozen settings used for Test |
+| `results/` | Per-instance metrics (`train_results.csv`, `val_results.csv`, `comparison_results.csv`) and `figs/` |
+| `predictions/<instance>/predictions.csv` | Test submissions (18 files, columns `node_a,node_b`) |
+| `student/seed_based/{train,val,test}/` | Supplied data (not tracked in git) |
 
-## Submission
+## Running
 
-- `predictions.csv` for each Test instance, columns `node_a,node_b`.
-- No duplicate or invalid nodes; uncertain nodes may be omitted.
-- Include source code, frozen settings, and a report with validation results and limitations.
-
-## Environment
-
-Run from this project folder:
+Use the shared venv at the repo root (`pip install -r ../requirements.txt`) or the conda env:
 
 ```bash
 conda env create -f environment.yml
+```
+
+```bash
 conda activate privacy_projects
 ```
 
-## Rules
+Then open `solution.ipynb` and run all cells from this folder. The data must be present under `student/seed_based/`.
 
-- Implement your own matching algorithm and validation metrics.
-- Test predictions are scored by the instructor using hidden ground truth.
-- **Never** search for hidden mappings or teacher generators.
+## Limitations
+
+- Train/Val are at ceiling, so they cannot separate SGM from any other perfect method; sparser or noisier regimes were not tested.
+- Dense O(n²) memory and a cubic assignment per iteration; fine up to roughly n = 1000.
+- Assumes the same node set in A and B and edge-only noise.
+
+Rules: own implementation only; never search for hidden mappings or the teacher's generators.
