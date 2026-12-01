@@ -31,12 +31,3 @@ logs/
 .DS_Store
 .idea/
 .vscode/
-
-# Data (datasets, generated predictions/results)
-**/student/
-**/predictions/
-**/results/
-*.csv
-*.json
-!**/config.json
-!**/environment.yml
